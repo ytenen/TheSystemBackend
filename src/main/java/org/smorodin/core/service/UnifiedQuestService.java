@@ -76,7 +76,8 @@ public class UnifiedQuestService {
                             boolean completed, boolean rewardClaimed, LocalDate periodKey) {}
 
     private record Period(long id, Long questId, Map<String, Integer> progress,
-                          Map<String, Integer> frozenTargets, boolean completed) {}
+                          Map<String, Integer> frozenTargets, boolean completed,
+                          boolean legacyImported) {}
 
     private record Context(GameDayService.GameDay day, QuestEntity dailyTemplate,
                            QuestEntity hiddenTemplate, Map<String, Integer> targets,
@@ -184,7 +185,11 @@ public class UnifiedQuestService {
             saveProgress(daily.id(), dailyProgress, dailyJustCompleted);
         }
 
-        if (!hidden.completed() && hidden.frozenTargets().containsKey(action)) {
+        // A legacy Hidden's independent activity cannot be reconstructed.
+        // Keep it inactive until the next clean period rather than show
+        // an unearned "Hidden completed" event with no grant.
+        if (!hidden.completed() && !hidden.legacyImported()
+                && hidden.frozenTargets().containsKey(action)) {
             advance(hiddenProgress, hidden.frozenTargets(), action, amount);
             if (met(hiddenProgress, hidden.frozenTargets())) {
                 hiddenJustCompleted = true;
@@ -267,7 +272,7 @@ public class UnifiedQuestService {
                           Map<String, Integer> frozen, boolean legacy) {
         List<Period> existing = jdbc.query("""
                 SELECT id, quest_id, progress::text AS progress,
-                       frozen_targets::text AS frozen_targets, status
+                       frozen_targets::text AS frozen_targets, status, source
                 FROM player_quest_periods
                 WHERE player_id = ? AND quest_id = ? AND period_sequence = ?
                 """, (rs, row) -> new Period(
@@ -275,7 +280,8 @@ public class UnifiedQuestService {
                 readMap(rs.getString("progress")),
                 rs.getString("frozen_targets") == null ? null
                         : readMap(rs.getString("frozen_targets")),
-                "COMPLETED".equals(rs.getString("status"))
+                "COMPLETED".equals(rs.getString("status")),
+                "LEGACY_IMPORTED".equals(rs.getString("source"))
         ), playerId, quest.getId(), day.sequence());
         if (!existing.isEmpty()) return existing.get(0);
 
@@ -314,7 +320,7 @@ public class UnifiedQuestService {
                     ON CONFLICT (player_id, quest_id, scope_key, reward_kind) DO NOTHING
                     """, playerId, quest.getId(), id, day.scopeKey());
         }
-        return new Period(id, quest.getId(), importedProgress, frozen, completed);
+        return new Period(id, quest.getId(), importedProgress, frozen, completed, legacy);
     }
 
     private void archiveOldPending(Long playerId) {

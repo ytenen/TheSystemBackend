@@ -154,7 +154,7 @@ class UnifiedQuestLifecycleIntegrationTest {
         settings(u, Map.of("pushups", 2));
         assertEquals(2, daily(u).path("progress").path("pushups").asInt());
 
-        seedTargets(u, Map.of("pushups", 1));
+        settings(u, Map.of("pushups", 1));
         JsonNode afterEdit = daily(u);
         assertFalse(afterEdit.path("completed").asBoolean());
         assertTrue(afterEdit.path("rewardClaimed").asBoolean());
@@ -318,5 +318,52 @@ class UnifiedQuestLifecycleIntegrationTest {
         assertEquals(grantsBefore, jdbc.queryForObject(
                 "SELECT count(*) FROM reward_grants WHERE player_id = ?",
                 Integer.class, u.getUserId()));
+    }
+
+    @Test
+    void legacyHiddenMustRemainInactiveUntilNextGameDay() throws Exception {
+        AuthResponse u = user();
+        Long id = u.getUserId();
+        Long dailyQuestId = jdbc.queryForObject(
+                "SELECT id FROM quests WHERE type = 'DAILY' LIMIT 1", Long.class);
+        Long hiddenQuestId = jdbc.queryForObject(
+                "SELECT id FROM quests WHERE type = 'HIDDEN' LIMIT 1", Long.class);
+        jdbc.update("""
+                INSERT INTO player_daily_quest_settings(player_id, active_targets)
+                VALUES (?, CAST(? AS json))
+                """, id, json(Map.of("pushups", 2)));
+        jdbc.update("""
+                INSERT INTO player_quests (
+                    player_id, quest_id, progress, status, last_reset_date
+                ) VALUES (?, ?, CAST(? AS json), 'ACTIVE', ?)
+                """, id, dailyQuestId, json(Map.of("pushups", 1)),
+                java.sql.Date.valueOf("2031-05-11"));
+        jdbc.update("""
+                INSERT INTO player_quests (
+                    player_id, quest_id, progress, status, last_reset_date
+                ) VALUES (?, ?, CAST(? AS json), 'ACTIVE', ?)
+                """, id, hiddenQuestId, json(Map.of()),
+                java.sql.Date.valueOf("2031-05-11"));
+
+        JsonNode imported = daily(u);
+        assertEquals(1, imported.path("progress").path("pushups").asInt());
+        JsonNode first = progress(u, "pushups", 1, null, "en");
+        assertTrue(first.path("completed").asBoolean());
+        assertFalse(first.path("hiddenCompleted").asBoolean());
+        assertEquals(1, first.path("rewardsGranted").size());
+        assertEquals("DAILY", first.path("rewardsGranted").get(0).path("questType").asText());
+
+        Integer oldHiddenClaims = jdbc.queryForObject("""
+                SELECT count(*) FROM reward_grants
+                WHERE player_id = ? AND quest_id = ? AND source = 'LEGACY_CLAIMED'
+                """, Integer.class, id, hiddenQuestId);
+        assertEquals(1, oldHiddenClaims);
+
+        clock.set(Instant.parse("2031-05-12T12:00:00Z"));
+        JsonNode newDay = daily(u);
+        assertEquals("2031-05-12", newDay.path("periodKey").asText());
+        JsonNode fresh = progress(u, "pushups", 4, null, "en");
+        assertTrue(fresh.path("hiddenCompleted").asBoolean());
+        assertEquals(2, fresh.path("rewardsGranted").size());
     }
 }

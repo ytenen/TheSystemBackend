@@ -13,6 +13,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Locale;
+import java.nio.charset.StandardCharsets;
 
 @RestController
 @RequestMapping("/api/quests")
@@ -59,7 +60,7 @@ public class QuestController {
             throw new IllegalArgumentException("Request is required");
         }
         return ResponseEntity.ok()
-                .contentType(MediaType.APPLICATION_JSON)
+                .contentType(new MediaType(MediaType.APPLICATION_JSON, StandardCharsets.UTF_8))
                 .body(lifecycle.progress(user.getUserId(), request.getAction(),
                         request.getAmount(), request.getRequestId(), timeZone, locale));
     }
