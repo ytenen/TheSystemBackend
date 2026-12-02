@@ -9,5 +9,6 @@ SELECT DISTINCT
     'INSTANCE:' || pq.id, 'COMPLETION', 'LEGACY_CLAIMED'
 FROM player_quests pq
 JOIN quests q ON q.id = pq.quest_id
+JOIN players p ON p.id = pq.player_id
 WHERE q.type = 'PERSONAL' AND pq.status = 'COMPLETED'
 ON CONFLICT (player_id, quest_id, scope_key, reward_kind) DO NOTHING;

@@ -62,7 +62,7 @@ public class GameDayService {
         ), playerId);
 
         if (existing.isEmpty()) {
-            ZoneId initial = requested == null ? ZoneOffset.UTC : requested;
+            ZoneId initial = requested == null ? ZoneId.of("UTC") : requested;
             LocalDate key = now.atZone(initial).toLocalDate();
             jdbc.update("""
                     INSERT INTO player_game_day_state (
@@ -123,6 +123,7 @@ public class GameDayService {
     }
 
     private static ZoneId parseZone(String value) {
+        if ("Z".equals(value)) return ZoneId.of("UTC");
         if (value.length() > 64 || !ZoneId.getAvailableZoneIds().contains(value)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid game time zone");
         }
