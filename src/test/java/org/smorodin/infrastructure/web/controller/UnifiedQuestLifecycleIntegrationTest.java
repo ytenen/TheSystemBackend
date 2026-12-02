@@ -27,6 +27,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -365,5 +366,95 @@ class UnifiedQuestLifecycleIntegrationTest {
         JsonNode fresh = progress(u, "pushups", 4, null, "en");
         assertTrue(fresh.path("hiddenCompleted").asBoolean());
         assertEquals(2, fresh.path("rewardsGranted").size());
+    }
+
+    @Test
+    void simultaneousIdenticalRequestIdMustRecordOneActivityAndOneGrant() throws Exception {
+        AuthResponse u = user();
+        seedTargets(u, Map.of("pushups", 1));
+        long expBefore = players.getPlayer(u.getUserId()).getExp();
+        UUID requestId = UUID.randomUUID();
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            Callable<JsonNode> call = () -> {
+                ready.countDown();
+                if (!start.await(10, TimeUnit.SECONDS)) {
+                    throw new TimeoutException("Start signal timeout");
+                }
+                return progress(u, "pushups", 1, requestId, "en");
+            };
+            Future<JsonNode> a = executor.submit(call);
+            Future<JsonNode> b = executor.submit(call);
+            assertTrue(ready.await(10, TimeUnit.SECONDS));
+            start.countDown();
+            JsonNode first = a.get(30, TimeUnit.SECONDS);
+            JsonNode second = b.get(30, TimeUnit.SECONDS);
+            assertEquals(first, second);
+            assertEquals(1, first.path("rewardsGranted").size());
+        } finally {
+            start.countDown();
+            executor.shutdownNow();
+            assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
+        }
+        assertEquals(expBefore + 100, players.getPlayer(u.getUserId()).getExp());
+        assertEquals(1, daily(u).path("progress").path("pushups").asInt());
+        assertEquals(25, players.getStatProgress(u.getUserId())
+                .get(StatType.STRENGTH).currentXp());
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT count(*) FROM reward_grants
+                WHERE player_id = ? AND source = 'ISSUED'
+                """, Integer.class, u.getUserId()));
+    }
+
+    @Test
+    void retryAcrossMidnightMustNotOpenAnotherPeriod() throws Exception {
+        AuthResponse u = user();
+        seedTargets(u, Map.of("pushups", 2));
+        UUID requestId = UUID.randomUUID();
+        JsonNode first = progress(u, "pushups", 1, requestId, "ru");
+        clock.set(Instant.parse("2031-05-12T12:00:00Z"));
+        JsonNode retry = progress(u, "pushups", 1, requestId, "en");
+        assertEquals(first, retry);
+        assertEquals(1L, jdbc.queryForObject("""
+                SELECT current_period_sequence FROM player_game_day_state
+                WHERE player_id = ?
+                """, Long.class, u.getUserId()));
+        assertEquals("2031-05-12", daily(u).path("periodKey").asText());
+        assertEquals(2L, jdbc.queryForObject("""
+                SELECT current_period_sequence FROM player_game_day_state
+                WHERE player_id = ?
+                """, Long.class, u.getUserId()));
+    }
+
+    @Test
+    void existingServerDayClaimMustRemainClaimedUnderEarlierClientTimezone()
+            throws Exception {
+        AuthResponse u = user();
+        Long id = u.getUserId();
+        Long dailyQuestId = jdbc.queryForObject(
+                "SELECT id FROM quests WHERE type = 'DAILY' LIMIT 1", Long.class);
+        clock.set(Instant.parse("2031-05-11T02:00:00Z"));
+        jdbc.update("""
+                INSERT INTO player_quests(
+                    player_id, quest_id, progress, status, last_reset_date, completed_at
+                ) VALUES (?, ?, CAST(? AS json), 'COMPLETED', ?, ?)
+                """, id, dailyQuestId, json(Map.of("pushups", 20)),
+                java.sql.Date.valueOf("2031-05-11"),
+                java.sql.Timestamp.from(clock.instant()));
+
+        mvc.perform(get("/api/quests/daily")
+                        .header("Authorization", bearer(u))
+                        .header("X-Game-Time-Zone", "Pacific/Honolulu"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.periodKey").value("2031-05-10"))
+                .andExpect(jsonPath("$.rewardClaimed").value(true))
+                .andExpect(jsonPath("$.rewardAvailable").value(false));
+
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT count(*) FROM reward_grants
+                WHERE player_id = ? AND quest_id = ? AND source = 'LEGACY_CLAIMED'
+                """, Integer.class, id, dailyQuestId));
     }
 }

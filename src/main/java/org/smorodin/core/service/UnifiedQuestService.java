@@ -263,9 +263,22 @@ public class UnifiedQuestService {
                 .map(quest -> legacyProgress.findByPlayerIdAndQuestId(playerId, quest.getId()))
                 .filter(Optional::isPresent)
                 .map(Optional::get)
-                .anyMatch(p -> day.key().equals(p.getLastResetDate())
+                .anyMatch(p -> legacyDateRelevant(p, day)
                         && (p.getStatus() == QuestStatus.COMPLETED
-                        || !p.getProgress().isEmpty()));
+                        || (p.getProgress() != null && !p.getProgress().isEmpty())));
+    }
+
+    /**
+     * Old daily dates used the server's local day. A first-time player timezone
+     * can be up to one calendar day behind that old server date. Prefer
+     * conservatively importing a claim to accidentally re-awarding it.
+     */
+    private static boolean legacyDateRelevant(PlayerQuestEntity old,
+                                              GameDayService.GameDay day) {
+        LocalDate previousServerDate = old.getLastResetDate();
+        return previousServerDate != null
+                && !previousServerDate.isBefore(day.key())
+                && !previousServerDate.isAfter(day.key().plusDays(1));
     }
 
     private Period ensure(Long playerId, QuestEntity quest, GameDayService.GameDay day,
@@ -287,11 +300,12 @@ public class UnifiedQuestService {
 
         Optional<PlayerQuestEntity> old = legacy
                 ? legacyProgress.findByPlayerIdAndQuestId(playerId, quest.getId()) : Optional.empty();
-        boolean oldToday = old.isPresent() && day.key().equals(old.get().getLastResetDate());
+        boolean oldToday = old.isPresent() && legacyDateRelevant(old.get(), day);
         boolean completed = oldToday && old.get().isCompleted();
 
         Map<String, Integer> importedProgress = oldToday && quest.getType() == QuestType.DAILY
-                ? new HashMap<>(old.get().getProgress()) : new HashMap<>();
+                ? new HashMap<>(old.get().getProgress() == null
+                    ? Map.of() : old.get().getProgress()) : new HashMap<>();
         if (oldToday && quest.getType() == QuestType.HIDDEN) {
             // Old Hidden did not have a reliable independent history.
             // The day of migration is conservatively non-rewardable.

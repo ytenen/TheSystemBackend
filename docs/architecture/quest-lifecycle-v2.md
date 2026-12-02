@@ -99,3 +99,72 @@ Use one outer `@Transactional` boundary. Resolve the user from JWT, lock `player
 - **PR 3 — Stabilization**: complete concurrency/migration/smoke regression on a nonempty DB, remove dead legacy code/columns only after verified safe cutover.
 
 **Release gate:** never merge an active partially migrated lifecycle that permits duplicate rewards or eases Hidden; no changes to `main` or v0.1.0 tags. PR 1 has no gameplay switch.
+
+
+## PR 2 implementation status (pending coordinated merge)
+
+Branch: `feature/quest-unified-lifecycle`. HTTP Daily endpoints now use
+`UnifiedQuestService`; legacy `QuestService` and `DailyQuestSettingsService`
+remain for old Java test compatibility only. They are no longer invoked from
+`QuestController`. Remove them in a follow-up stabilization PR after all
+callers and tests are migrated. Do **not** reactivate both write paths.
+
+### Live API contract
+
+- `GET /api/quests/daily` retains old fields and adds `rewardClaimed`,
+  `rewardAvailable` and `periodKey`. Hidden targets/XP are not disclosed.
+- `PUT /api/quests/daily/settings` accepts `{"targets":{...}}` and applies
+  immediately. Legacy `NOW` is accepted; `TOMORROW` returns 400.
+  Identical targets leave Daily progress untouched. An actual change resets
+  only today's Daily progress; it never restores today's reward entitlement.
+- `POST /api/quests/daily/progress` accepts optional UUID `requestId`.
+  `rewardsGranted` is always a list. Exact retry JSON and its original
+  language are replayed. A changed payload with the same ID returns 409.
+- Frontend sends `X-Game-Time-Zone` from
+  `Intl.DateTimeFormat().resolvedOptions().timeZone` on Daily requests.
+  Missing header uses the pinned zone or UTC. Only recognized IANA IDs are
+  accepted. Client-provided zones never directly select a reward period.
+- The current Web/Tauri TOMORROW toggle must be removed *before deploying
+  the backend cutover*. Otherwise old clients will get 400 on their default
+  settings submission.
+
+### Time-zone rollover
+
+The first request pins a player zone. Subsequent changes are queued rather than
+changing the current day. A 30-day cooldown limits accepted zone changes. Only
+the stored next rollover instant can open the next monotonic period; after
+changing zone, a minimum 20-hour gap protects against same-day replays.
+Zone rules are used for DST instead of adding 24 fixed hours. Missed days
+open only one new period on the next operation.
+
+### Historical cutover
+
+V6 only marks previously completed Personal Quests as `LEGACY_CLAIMED`,
+without modifying any EXP/Stats/Stat XP. For existing Daily/Hidden the first
+user access performs a conservative per-player import. If a legacy Daily or
+Hidden record has activity or a completion matching the relevant server date,
+the imported Hidden is non-rewardable and cannot advance until next period;
+a previously claimed Daily remains claimed. The old Hidden activity history
+cannot be reconstructed and must not be fabricated.
+
+The old pending TOMORROW settings are archived verbatim and then cleared at
+first access, not applied. Active settings remain intact. This transition is
+transactional per player under the same player row lock.
+
+### Transactionality and retention
+
+PostgreSQL unique constraints plus a player `FOR UPDATE` lock guard every
+period, request ID and completion grant. Rewards and grant rows commit or roll
+back together. Personal Quest completion shares the ledger and lock ordering.
+The scheduled cleanup runs at 03:15 UTC, deleting up to 10,000 request IDs
+older than 90 days per run. It **never deletes** reward grants.
+
+### Release checklist
+
+- Run `mvn -B clean verify` on Java 17 / PostgreSQL 16 with migrations V1-V6.
+- Rehearse V5/V6 on a non-empty database backup before deployment.
+- Deploy with a deliberate Web/Tauri UI contract switch; rollback must not
+  run the old award path against new period data.
+- Confirm live timezone header, retry semantics, completed-but-claimed UI,
+  hidden target privacy, and 90-day cache retention.
+- Do not merge this critical PR or change release tags without review.

@@ -38,6 +38,7 @@ class StatXpRewardRollbackIntegrationTest {
     @Autowired private QuestRepository questRepository;
     @Autowired private MockMvc mvc;
     @Autowired private ObjectMapper mapper;
+    @Autowired private org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     @SpyBean
     private PlayerService playerService;
@@ -75,5 +76,13 @@ class StatXpRewardRollbackIntegrationTest {
         var progress = playerQuestRepository.findByPlayerIdAndQuestId(id, questId).orElseThrow();
         assertEquals(QuestStatus.ACTIVE, progress.getStatus());
         assertEquals(0, progress.getProgress().getOrDefault("pushups", 0));
+
+        // The ledger row AND period changes created in this transaction must roll back.
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT count(*) FROM reward_grants WHERE player_id = ?",
+                Integer.class, id));
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT count(*) FROM player_quest_periods WHERE player_id = ?",
+                Integer.class, id));
     }
 }
