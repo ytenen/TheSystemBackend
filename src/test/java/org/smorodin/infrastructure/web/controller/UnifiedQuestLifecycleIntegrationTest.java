@@ -83,6 +83,15 @@ class UnifiedQuestLifecycleIntegrationTest {
                 .getResponse().getContentAsString());
     }
 
+    private void seedTargets(AuthResponse user, Map<String, Integer> targets)
+            throws Exception {
+        jdbc.update("""
+                INSERT INTO player_daily_quest_settings(player_id, active_targets)
+                VALUES (?, CAST(? AS json))
+                """, user.getUserId(), json(targets));
+        daily(user);
+    }
+
     private void settings(AuthResponse user, Map<String, Integer> targets) throws Exception {
         mvc.perform(put("/api/quests/daily/settings")
                         .header("Authorization", bearer(user))
@@ -108,7 +117,7 @@ class UnifiedQuestLifecycleIntegrationTest {
     @Test
     void shouldGiveDailyAndHiddenIndependentOneTimeRewards() throws Exception {
         AuthResponse u = user();
-        settings(u, Map.of("pushups", 1));
+        seedTargets(u, Map.of("pushups", 1));
         long exp = players.getPlayer(u.getUserId()).getExp();
 
         JsonNode first = progress(u, "pushups", 1, null, "en");
@@ -135,7 +144,7 @@ class UnifiedQuestLifecycleIntegrationTest {
     @Test
     void editingDailyResetsOnlyDailyAndNeverRenewsClaim() throws Exception {
         AuthResponse u = user();
-        settings(u, Map.of("pushups", 2));
+        seedTargets(u, Map.of("pushups", 2));
         JsonNode before = progress(u, "pushups", 2, null, "en");
         assertTrue(before.path("completed").asBoolean());
         assertTrue(daily(u).path("rewardClaimed").asBoolean());
@@ -145,7 +154,7 @@ class UnifiedQuestLifecycleIntegrationTest {
         settings(u, Map.of("pushups", 2));
         assertEquals(2, daily(u).path("progress").path("pushups").asInt());
 
-        settings(u, Map.of("pushups", 1));
+        seedTargets(u, Map.of("pushups", 1));
         JsonNode afterEdit = daily(u);
         assertFalse(afterEdit.path("completed").asBoolean());
         assertTrue(afterEdit.path("rewardClaimed").asBoolean());
@@ -166,7 +175,7 @@ class UnifiedQuestLifecycleIntegrationTest {
     @Test
     void shouldNotLeakHiddenGoalsOrChangeThemWhenDailyEdits() throws Exception {
         AuthResponse u = user();
-        settings(u, Map.of("pushups", 2));
+        seedTargets(u, Map.of("pushups", 2));
         JsonNode first = daily(u);
         assertFalse(first.has("hiddenTargets"));
         assertFalse(first.toString().contains("\"WILL\":25"));
@@ -194,7 +203,7 @@ class UnifiedQuestLifecycleIntegrationTest {
     @Test
     void replayMustBeExactAndPayloadConflictsMustBe409() throws Exception {
         AuthResponse u = user();
-        settings(u, Map.of("pushups", 2));
+        seedTargets(u, Map.of("pushups", 2));
         UUID request = UUID.randomUUID();
         JsonNode first = progress(u, "pushups", 1, request, "ru");
         JsonNode second = progress(u, "pushups", 1, request, "en");
@@ -289,7 +298,7 @@ class UnifiedQuestLifecycleIntegrationTest {
     @Test
     void cleanupMustNotDeleteRewardLedger() throws Exception {
         AuthResponse u = user();
-        settings(u, Map.of("pushups", 1));
+        seedTargets(u, Map.of("pushups", 1));
         UUID request = UUID.randomUUID();
         progress(u, "pushups", 2, request, "en");
         Integer grantsBefore = jdbc.queryForObject(

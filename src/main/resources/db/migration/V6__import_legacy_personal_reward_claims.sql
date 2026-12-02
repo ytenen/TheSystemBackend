@@ -5,7 +5,7 @@ INSERT INTO reward_grants (
     player_id, quest_id, quest_period_id, scope_key, reward_kind, source
 )
 SELECT DISTINCT
-    pq.player_id, pq.quest_id, NULL,
+    pq.player_id, pq.quest_id, NULL::BIGINT,
     'INSTANCE:' || pq.id, 'COMPLETION', 'LEGACY_CLAIMED'
 FROM player_quests pq
 JOIN quests q ON q.id = pq.quest_id
