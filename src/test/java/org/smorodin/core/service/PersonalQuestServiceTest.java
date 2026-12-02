@@ -38,7 +38,10 @@ class PersonalQuestServiceTest {
     private PlayerQuestRepository playerQuestRepository;
 
     @Mock
-    private RewardService rewardService;
+    private DailyQuestLockService dailyQuestLockService;
+
+    @Mock
+    private RewardLedgerService rewardLedgerService;
 
     @InjectMocks
     private PersonalQuestService service;
@@ -134,7 +137,7 @@ class PersonalQuestServiceTest {
         verifyNoInteractions(
                 questRepository,
                 playerQuestRepository,
-                rewardService
+                rewardLedgerService
         );
     }
 
@@ -178,7 +181,7 @@ class PersonalQuestServiceTest {
                 exception.getStatusCode()
         );
 
-        verifyNoInteractions(playerQuestRepository, rewardService);
+        verifyNoInteractions(playerQuestRepository, rewardLedgerService);
     }
 
     @Test
@@ -195,7 +198,7 @@ class PersonalQuestServiceTest {
         assertEquals(2, result.getProgress().get("lessons"));
         assertEquals(QuestStatus.ACTIVE, result.getStatus());
 
-        verifyNoInteractions(rewardService);
+        verifyNoInteractions(rewardLedgerService);
     }
 
     @Test
@@ -212,7 +215,7 @@ class PersonalQuestServiceTest {
         assertEquals(3, result.getProgress().get("lessons"));
         assertEquals(QuestStatus.ACTIVE, result.getStatus());
 
-        verifyNoInteractions(rewardService);
+        verifyNoInteractions(rewardLedgerService);
     }
 
     @Test
@@ -235,8 +238,8 @@ class PersonalQuestServiceTest {
         assertEquals(QuestStatus.COMPLETED, result.getStatus());
         assertEquals(1, result.getProgress().get("projects"));
 
-        verify(rewardService, times(1))
-                .addExp(PLAYER_ID, 100);
+        verify(rewardLedgerService, times(1))
+                .grant(eq(PLAYER_ID), same(quest), isNull(), eq("INSTANCE:100"));
     }
 
     @Test
@@ -260,7 +263,7 @@ class PersonalQuestServiceTest {
         verify(playerQuestRepository, never())
                 .save(any(PlayerQuestEntity.class));
 
-        verifyNoInteractions(rewardService);
+        verifyNoInteractions(rewardLedgerService);
     }
 
     @Test
@@ -281,7 +284,7 @@ class PersonalQuestServiceTest {
                 exception.getStatusCode()
         );
 
-        verifyNoInteractions(rewardService);
+        verifyNoInteractions(rewardLedgerService);
     }
 
     @Test
@@ -298,7 +301,7 @@ class PersonalQuestServiceTest {
         verify(playerQuestRepository, never())
                 .findForUpdate(anyLong(), anyLong());
 
-        verifyNoInteractions(rewardService);
+        verifyNoInteractions(rewardLedgerService);
     }
 
     @Test
@@ -313,7 +316,7 @@ class PersonalQuestServiceTest {
         verifyNoInteractions(
                 questRepository,
                 playerQuestRepository,
-                rewardService
+                rewardLedgerService
         );
     }
 }

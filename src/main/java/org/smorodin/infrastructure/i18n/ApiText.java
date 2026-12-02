@@ -10,6 +10,9 @@ import java.util.Map;
 public class ApiText {
     private static final Map<String, String> ERROR_KEYS = Map.ofEntries(
             Map.entry("Wrong password", "error.auth.invalidCredentials"),
+            Map.entry("TOMORROW mode is no longer supported", "error.daily.tomorrowRemoved"),
+            Map.entry("Request ID was used with a different payload", "error.quest.requestConflict"),
+            Map.entry("Invalid game time zone", "error.quest.invalidTimeZone"),
             Map.entry("Invalid registration username", "error.auth.usernameInvalid"),
             Map.entry("Invalid registration password", "error.auth.passwordInvalid"),
             Map.entry("Invalid authentication request", "error.auth.requestInvalid"),

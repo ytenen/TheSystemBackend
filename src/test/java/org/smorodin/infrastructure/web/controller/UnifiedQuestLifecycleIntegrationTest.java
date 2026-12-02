@@ -1,0 +1,313 @@
+package org.smorodin.infrastructure.web.controller;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.smorodin.core.model.enums.StatType;
+import org.smorodin.core.service.GameDayService;
+import org.smorodin.core.service.PlayerService;
+import org.smorodin.core.service.QuestRequestCleanup;
+import org.smorodin.core.service.UnifiedQuestService;
+import org.smorodin.infrastructure.auth.AuthService;
+import org.smorodin.infrastructure.web.dto.AuthResponse;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+class UnifiedQuestLifecycleIntegrationTest {
+    private static final Instant START = Instant.parse("2031-05-11T10:00:00Z");
+
+    @TestConfiguration
+    static class TestClockConfig {
+        @Bean
+        @Primary
+        AdjustableClock adjustableClock() {
+            return new AdjustableClock();
+        }
+    }
+
+    static class AdjustableClock extends Clock {
+        private final AtomicReference<Instant> now = new AtomicReference<>(START);
+        void set(Instant value) { now.set(value); }
+        @Override public ZoneId getZone() { return ZoneOffset.UTC; }
+        @Override public Clock withZone(ZoneId zone) { return Clock.fixed(instant(), zone); }
+        @Override public Instant instant() { return now.get(); }
+    }
+
+    @Autowired MockMvc mvc;
+    @Autowired ObjectMapper mapper;
+    @Autowired AuthService auth;
+    @Autowired PlayerService players;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired QuestRequestCleanup cleanup;
+    @Autowired AdjustableClock clock;
+
+    @BeforeEach
+    void resetClock() {
+        clock.set(START);
+    }
+
+    private AuthResponse user() {
+        return auth.register("qlife_" + UUID.randomUUID().toString().replace("-", ""),
+                "TestPassword123!");
+    }
+
+    private String bearer(AuthResponse u) { return "Bearer " + u.getToken(); }
+    private String json(Object o) throws Exception { return mapper.writeValueAsString(o); }
+
+    private JsonNode daily(AuthResponse user) throws Exception {
+        return mapper.readTree(mvc.perform(get("/api/quests/daily")
+                        .header("Authorization", bearer(user)))
+                .andExpect(status().isOk()).andReturn()
+                .getResponse().getContentAsString());
+    }
+
+    private void settings(AuthResponse user, Map<String, Integer> targets) throws Exception {
+        mvc.perform(put("/api/quests/daily/settings")
+                        .header("Authorization", bearer(user))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("targets", targets))))
+                .andExpect(status().isNoContent());
+    }
+
+    private JsonNode progress(AuthResponse user, String action, int amount, UUID requestId,
+                              String lang) throws Exception {
+        Map<String, Object> body = new java.util.HashMap<>();
+        body.put("action", action);
+        body.put("amount", amount);
+        if (requestId != null) body.put("requestId", requestId.toString());
+        return mapper.readTree(mvc.perform(post("/api/quests/daily/progress")
+                        .header("Authorization", bearer(user))
+                        .header("Accept-Language", lang)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(body)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+    }
+
+    @Test
+    void shouldGiveDailyAndHiddenIndependentOneTimeRewards() throws Exception {
+        AuthResponse u = user();
+        settings(u, Map.of("pushups", 1));
+        long exp = players.getPlayer(u.getUserId()).getExp();
+
+        JsonNode first = progress(u, "pushups", 1, null, "en");
+        assertTrue(first.path("completed").asBoolean());
+        assertFalse(first.path("hiddenCompleted").asBoolean());
+        assertEquals(1, first.path("rewardsGranted").size());
+        assertEquals("DAILY", first.path("rewardsGranted").get(0).path("questType").asText());
+
+        JsonNode second = progress(u, "pushups", 1, null, "ru");
+        assertTrue(second.path("hiddenCompleted").asBoolean());
+        assertEquals(1, second.path("rewardsGranted").size());
+        assertEquals("HIDDEN", second.path("rewardsGranted").get(0).path("questType").asText());
+
+        assertEquals(exp + 300, players.getPlayer(u.getUserId()).getExp());
+        assertEquals(50, players.getStatProgress(u.getUserId())
+                .get(StatType.STRENGTH).currentXp());
+        assertEquals(25, players.getStatProgress(u.getUserId())
+                .get(StatType.WILL).currentXp());
+        JsonNode third = progress(u, "pushups", 1, null, "en");
+        assertEquals(0, third.path("rewardsGranted").size());
+        assertEquals(exp + 300, players.getPlayer(u.getUserId()).getExp());
+    }
+
+    @Test
+    void editingDailyResetsOnlyDailyAndNeverRenewsClaim() throws Exception {
+        AuthResponse u = user();
+        settings(u, Map.of("pushups", 2));
+        JsonNode before = progress(u, "pushups", 2, null, "en");
+        assertTrue(before.path("completed").asBoolean());
+        assertTrue(daily(u).path("rewardClaimed").asBoolean());
+
+        long exp = players.getPlayer(u.getUserId()).getExp();
+        // Identical target update must be a no-op.
+        settings(u, Map.of("pushups", 2));
+        assertEquals(2, daily(u).path("progress").path("pushups").asInt());
+
+        settings(u, Map.of("pushups", 1));
+        JsonNode afterEdit = daily(u);
+        assertFalse(afterEdit.path("completed").asBoolean());
+        assertTrue(afterEdit.path("rewardClaimed").asBoolean());
+        assertFalse(afterEdit.path("rewardAvailable").asBoolean());
+        assertFalse(afterEdit.path("progress").has("pushups"));
+
+        JsonNode after = progress(u, "pushups", 1, null, "en");
+        assertTrue(after.path("completed").asBoolean());
+        assertEquals(0, after.path("rewardsGranted").size());
+        // Hidden snapshot remained 4; it has 2 + 1 progress and is not yet complete.
+        assertFalse(after.path("hiddenCompleted").asBoolean());
+        assertEquals(exp, players.getPlayer(u.getUserId()).getExp());
+        JsonNode finalAction = progress(u, "pushups", 1, null, "en");
+        assertTrue(finalAction.path("hiddenCompleted").asBoolean());
+        assertEquals(200, players.getPlayer(u.getUserId()).getExp() - exp);
+    }
+
+    @Test
+    void shouldNotLeakHiddenGoalsOrChangeThemWhenDailyEdits() throws Exception {
+        AuthResponse u = user();
+        settings(u, Map.of("pushups", 2));
+        JsonNode first = daily(u);
+        assertFalse(first.has("hiddenTargets"));
+        assertFalse(first.toString().contains("\"WILL\":25"));
+        settings(u, Map.of("pushups", 1, "squats", 3));
+
+        Long hiddenId = jdbc.queryForObject(
+                "SELECT id FROM quests WHERE type = 'HIDDEN' LIMIT 1", Long.class);
+        String targets = jdbc.queryForObject("""
+                SELECT frozen_targets::text FROM player_quest_periods
+                WHERE player_id = ? AND quest_id = ?
+                ORDER BY period_sequence DESC LIMIT 1
+                """, String.class, u.getUserId(), hiddenId);
+        JsonNode frozen = mapper.readTree(targets);
+        assertEquals(4, frozen.path("pushups").asInt());
+        assertFalse(frozen.has("squats"));
+
+        progress(u, "squats", 3, null, "en");
+        assertEquals(4, mapper.readTree(jdbc.queryForObject("""
+                SELECT frozen_targets::text FROM player_quest_periods
+                WHERE player_id = ? AND quest_id = ?
+                ORDER BY period_sequence DESC LIMIT 1
+                """, String.class, u.getUserId(), hiddenId)).path("pushups").asInt());
+    }
+
+    @Test
+    void replayMustBeExactAndPayloadConflictsMustBe409() throws Exception {
+        AuthResponse u = user();
+        settings(u, Map.of("pushups", 2));
+        UUID request = UUID.randomUUID();
+        JsonNode first = progress(u, "pushups", 1, request, "ru");
+        JsonNode second = progress(u, "pushups", 1, request, "en");
+        assertEquals(first, second);
+        assertEquals("Прогресс квеста обновлён", second.path("message").asText());
+        assertEquals(1, daily(u).path("progress").path("pushups").asInt());
+
+        mvc.perform(post("/api/quests/daily/progress")
+                        .header("Authorization", bearer(u))
+                        .header("Accept-Language", "ru")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("action", "pushups", "amount", 2,
+                                "requestId", request.toString()))))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value(
+                        "Идентификатор запроса уже использован с другими данными"));
+    }
+
+    @Test
+    void mustKeepTimezonePinnedAndRollOnlyAfterServerMidnight() throws Exception {
+        AuthResponse u = user();
+        mvc.perform(get("/api/quests/daily")
+                        .header("Authorization", bearer(u))
+                        .header("X-Game-Time-Zone", "Europe/Moscow"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.periodKey").value("2031-05-11"));
+        long sequence = jdbc.queryForObject("""
+                SELECT current_period_sequence FROM player_game_day_state WHERE player_id = ?
+                """, Long.class, u.getUserId());
+
+        mvc.perform(get("/api/quests/daily")
+                        .header("Authorization", bearer(u))
+                        .header("X-Game-Time-Zone", "Pacific/Honolulu"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.periodKey").value("2031-05-11"));
+        assertEquals(sequence, jdbc.queryForObject("""
+                SELECT current_period_sequence FROM player_game_day_state WHERE player_id = ?
+                """, Long.class, u.getUserId()));
+
+        clock.set(Instant.parse("2031-05-11T20:30:00Z"));
+        assertEquals(sequence, jdbc.queryForObject("""
+                SELECT current_period_sequence FROM player_game_day_state WHERE player_id = ?
+                """, Long.class, u.getUserId()));
+
+        mvc.perform(get("/api/quests/daily")
+                        .header("Authorization", bearer(u)))
+                .andExpect(status().isOk());
+        assertEquals(sequence, jdbc.queryForObject("""
+                SELECT current_period_sequence FROM player_game_day_state WHERE player_id = ?
+                """, Long.class, u.getUserId()));
+        clock.set(Instant.parse("2031-05-12T21:00:00Z"));
+        mvc.perform(get("/api/quests/daily")
+                        .header("Authorization", bearer(u)))
+                .andExpect(status().isOk());
+        assertEquals(sequence + 1, jdbc.queryForObject("""
+                SELECT current_period_sequence FROM player_game_day_state WHERE player_id = ?
+                """, Long.class, u.getUserId()));
+    }
+
+    @Test
+    void shouldArchivePendingWithoutApplyingItAndRejectTomorrowMode() throws Exception {
+        AuthResponse u = user();
+        jdbc.update("""
+                INSERT INTO player_daily_quest_settings(
+                    player_id, active_targets, pending_targets, pending_effective_date
+                ) VALUES (?, CAST(? AS json), CAST(? AS json), ?)
+                """, u.getUserId(), "{\"pushups\":2}", "{\"squats\":9}",
+                java.sql.Date.valueOf("2031-05-12"));
+        JsonNode today = daily(u);
+        assertEquals(2, today.path("targets").path("pushups").asInt());
+        assertFalse(today.path("targets").has("squats"));
+
+        Integer archived = jdbc.queryForObject("""
+                SELECT count(*) FROM legacy_daily_pending_archive WHERE player_id = ?
+                """, Integer.class, u.getUserId());
+        assertEquals(1, archived);
+        Integer pending = jdbc.queryForObject("""
+                SELECT count(*) FROM player_daily_quest_settings
+                WHERE player_id = ? AND pending_targets IS NOT NULL
+                """, Integer.class, u.getUserId());
+        assertEquals(0, pending);
+
+        mvc.perform(put("/api/quests/daily/settings")
+                        .header("Authorization", bearer(u))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("mode", "TOMORROW",
+                                "targets", Map.of("pushups", 5)))))
+                .andExpect(status().isBadRequest());
+        assertEquals(2, daily(u).path("targets").path("pushups").asInt());
+    }
+
+    @Test
+    void cleanupMustNotDeleteRewardLedger() throws Exception {
+        AuthResponse u = user();
+        settings(u, Map.of("pushups", 1));
+        UUID request = UUID.randomUUID();
+        progress(u, "pushups", 2, request, "en");
+        Integer grantsBefore = jdbc.queryForObject(
+                "SELECT count(*) FROM reward_grants WHERE player_id = ?",
+                Integer.class, u.getUserId());
+        assertEquals(2, grantsBefore);
+
+        jdbc.update("""
+                UPDATE player_quest_progress_requests
+                SET created_at = ?
+                WHERE player_id = ?
+                """, java.sql.Timestamp.from(START.minusSeconds(91L * 86400)), u.getUserId());
+        assertTrue(cleanup.cleanup() >= 1);
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT count(*) FROM player_quest_progress_requests WHERE player_id = ?",
+                Integer.class, u.getUserId()));
+        assertEquals(grantsBefore, jdbc.queryForObject(
+                "SELECT count(*) FROM reward_grants WHERE player_id = ?",
+                Integer.class, u.getUserId()));
+    }
+}
