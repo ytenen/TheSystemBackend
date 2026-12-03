@@ -25,7 +25,8 @@ public class PersonalQuestService {
 
     private final QuestRepository questRepository;
     private final PlayerQuestRepository playerQuestRepository;
-    private final RewardService rewardService;
+    private final DailyQuestLockService dailyQuestLockService;
+    private final RewardLedgerService rewardLedgerService;
 
     @Transactional
     public PersonalQuestResponseDto create(
@@ -168,7 +169,10 @@ public class PersonalQuestService {
             );
         }
 
-        // Блокируем запись до конца транзакции.
+        // Use the same lock order as Daily/Hidden and XP grants:
+        // players first, then player_quests, then reward ledger.
+        dailyQuestLockService.lockPlayer(playerId);
+
         PlayerQuestEntity entity = playerQuestRepository
                 .findForUpdate(playerId, questId)
                 .orElseThrow(() ->
@@ -234,10 +238,9 @@ public class PersonalQuestService {
 
         // Награда выдаётся только при переходе
         // ACTIVE -> COMPLETED.
-        if (completed && quest.getExpReward() > 0) {
-            rewardService.addExp(
-                    playerId,
-                    quest.getExpReward()
+        if (completed) {
+            rewardLedgerService.grant(
+                    playerId, quest, null, "INSTANCE:" + saved.getId()
             );
         }
 

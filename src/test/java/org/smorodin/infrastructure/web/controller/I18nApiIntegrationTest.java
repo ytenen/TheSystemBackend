@@ -25,6 +25,7 @@ class I18nApiIntegrationTest {
     @Autowired MockMvc mockMvc;
     @Autowired AuthService authService;
     @Autowired ObjectMapper objectMapper;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     private AuthResponse user() {
         return authService.register(
@@ -71,6 +72,10 @@ class I18nApiIntegrationTest {
     void shouldLocalizeDailyAndHiddenCompletionWithoutChangingRewards() throws Exception {
         for (String lang : new String[]{"ru", "en"}) {
             AuthResponse user = user();
+            jdbc.update("""
+                    INSERT INTO player_daily_quest_settings(player_id, active_targets)
+                    VALUES (?, CAST(? AS json))
+                    """, user.getUserId(), json(Map.of("pushups", 1)));
             mockMvc.perform(language(put("/api/quests/daily/settings")
                             .header("Authorization", bearer(user))
                             .contentType(MediaType.APPLICATION_JSON)
