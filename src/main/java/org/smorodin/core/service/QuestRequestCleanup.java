@@ -20,7 +20,10 @@ public class QuestRequestCleanup {
         this.clock = clock;
     }
 
+    // Cron invokes this method through Spring, so this boundary must be
+    // transactional itself. Calling cleanup() internally does not use AOP.
     @Scheduled(cron = "0 15 3 * * *", zone = "UTC")
+    @Transactional
     public void scheduledCleanup() {
         cleanup();
     }
@@ -36,8 +39,9 @@ public class QuestRequestCleanup {
                         SELECT player_id, request_id
                         FROM player_quest_progress_requests
                         WHERE created_at < ?
-                        ORDER BY created_at
+                        ORDER BY created_at, player_id, request_id
                         LIMIT 1000
+                        FOR UPDATE SKIP LOCKED
                         )
                     """, cutoff);
             deleted += count;

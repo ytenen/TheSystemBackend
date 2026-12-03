@@ -457,4 +457,122 @@ class UnifiedQuestLifecycleIntegrationTest {
                 WHERE player_id = ? AND quest_id = ? AND source = 'LEGACY_CLAIMED'
                 """, Integer.class, id, dailyQuestId));
     }
+
+    @Test
+    void springDaylightSavingShiftMustOpenExactlyOnePeriodAtEachLocalMidnight()
+            throws Exception {
+        AuthResponse u = user();
+        clock.set(Instant.parse("2027-03-27T22:30:00Z"));
+        mvc.perform(get("/api/quests/daily")
+                        .header("Authorization", bearer(u))
+                        .header("X-Game-Time-Zone", "Europe/Oslo"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.periodKey").value("2027-03-27"));
+
+        clock.set(Instant.parse("2027-03-27T22:59:00Z"));
+        assertEquals("2027-03-27", daily(u).path("periodKey").asText());
+
+        // Midnight in Oslo is 23:00 UTC before the DST change.
+        clock.set(Instant.parse("2027-03-27T23:01:00Z"));
+        assertEquals("2027-03-28", daily(u).path("periodKey").asText());
+        java.time.Instant rollover = jdbc.queryForObject("""
+                SELECT next_rollover_at FROM player_game_day_state
+                WHERE player_id = ?
+                """, (rs, row) -> rs.getTimestamp(1).toInstant(), u.getUserId());
+        // The next day is only 23 real hours long.
+        assertEquals(Instant.parse("2027-03-28T22:00:00Z"), rollover);
+
+        clock.set(Instant.parse("2027-03-28T21:59:00Z"));
+        assertEquals("2027-03-28", daily(u).path("periodKey").asText());
+
+        clock.set(Instant.parse("2027-03-28T22:01:00Z"));
+        assertEquals("2027-03-29", daily(u).path("periodKey").asText());
+        assertEquals(3L, jdbc.queryForObject("""
+                SELECT current_period_sequence FROM player_game_day_state
+                WHERE player_id = ?
+                """, Long.class, u.getUserId()));
+    }
+
+    @Test
+    void invalidTimeZoneMustNotCreatePeriodOrChangePlayerGoals()
+            throws Exception {
+        AuthResponse u = user();
+        mvc.perform(get("/api/quests/daily")
+                        .header("Authorization", bearer(u))
+                        .header("Accept-Language", "ru")
+                        .header("X-Game-Time-Zone", "Mars/Olympus"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value(
+                        "Некорректная игровая временная зона"));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT count(*) FROM player_game_day_state WHERE player_id = ?
+                """, Integer.class, u.getUserId()));
+
+        mvc.perform(get("/api/quests/daily")
+                        .header("Authorization", bearer(u))
+                        .header("X-Game-Time-Zone", "Europe/Oslo"))
+                .andExpect(status().isOk());
+        assertEquals("Europe/Oslo", jdbc.queryForObject("""
+                SELECT active_time_zone FROM player_game_day_state
+                WHERE player_id = ?
+                """, String.class, u.getUserId()));
+
+        mvc.perform(post("/api/quests/daily/progress")
+                        .header("Authorization", bearer(u))
+                        .header("X-Game-Time-Zone", "Fake/Zone")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("action", "pushups", "amount", 1))))
+                .andExpect(status().isBadRequest());
+        assertFalse(daily(u).path("progress").has("pushups"));
+    }
+
+    @Test
+    void oversizedProgressMustCapBothQuestsWithoutIntegerOverflow()
+            throws Exception {
+        AuthResponse u = user();
+        seedTargets(u, Map.of("pushups", 100000));
+        JsonNode response = progress(u, "pushups", Integer.MAX_VALUE, null, "en");
+        assertTrue(response.path("completed").asBoolean());
+        assertTrue(response.path("hiddenCompleted").asBoolean());
+        assertEquals(100000, response.path("progress").path("pushups").asInt());
+        assertEquals(2, response.path("rewardsGranted").size());
+
+        JsonNode another = progress(u, "pushups", Integer.MAX_VALUE, null, "en");
+        assertEquals(0, another.path("rewardsGranted").size());
+        assertEquals(100000, another.path("progress").path("pushups").asInt());
+    }
+
+    @Test
+    void cleanupMustDeleteOldRequestsInBatchesButRetainRecentEntries()
+            throws Exception {
+        AuthResponse u = user();
+        Long id = u.getUserId();
+        int inserted = jdbc.update("""
+                INSERT INTO player_quest_progress_requests (
+                    player_id, request_id, payload_hash, period_sequence,
+                    response_body, response_language, created_at
+                )
+                SELECT ?, md5('cleanup-' || CAST(? AS text) || '-' || g::text)::uuid,
+                       repeat('a', 64), 1, '{}'::jsonb, 'en', ?
+                FROM generate_series(1, 1005) g
+                """, id, id,
+                java.sql.Timestamp.from(START.minusSeconds(91L * 24L * 3600L)));
+        assertEquals(1005, inserted);
+        jdbc.update("""
+                INSERT INTO player_quest_progress_requests (
+                    player_id, request_id, payload_hash, period_sequence,
+                    response_body, response_language, created_at
+                ) VALUES (?, ?, ?, 1, '{}'::jsonb, 'en', ?)
+                """, id, UUID.randomUUID(), "b".repeat(64),
+                java.sql.Timestamp.from(START.minusSeconds(89L * 24L * 3600L)));
+
+        assertEquals(1005, cleanup.cleanup());
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT count(*) FROM player_quest_progress_requests
+                WHERE player_id = ?
+                """, Integer.class, id));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT count(*) FROM reward_grants WHERE player_id = ?
+                """, Integer.class, id));
+    }
 }
