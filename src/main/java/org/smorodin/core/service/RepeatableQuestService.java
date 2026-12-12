@@ -156,7 +156,8 @@ public class RepeatableQuestService {
                 WHERE player_id = ? AND quest_id = ?
                 """, totalProgress, Timestamp.from(clock.instant()), playerId, questId);
 
-        for (long milestone = previousMilestone + 1; milestone <= lastMilestone; milestone++) {
+        for (long milestone = previousMilestone; milestone < lastMilestone;) {
+            milestone++;
             boolean granted = ledger.grant(
                     playerId, quest, null, "MILESTONE:" + milestone, REWARD_KIND
             );

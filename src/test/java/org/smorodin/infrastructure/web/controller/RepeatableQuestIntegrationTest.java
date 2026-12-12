@@ -413,4 +413,80 @@ class RepeatableQuestIntegrationTest {
         assertEquals(10, getQuests(user, "en").get(0).path("totalProgress").asLong());
         assertEquals(1, getQuests(user, "en").get(0).path("milestonesGranted").asLong());
     }
+ 
+    @Test
+    void repeatableProgressMustBeIndependentBetweenPlayers() throws Exception {
+        AuthResponse first = user();
+        AuthResponse second = user();
+        long id = questId(first);
+
+        add(first, id, 10);
+
+        JsonNode firstQuest = getQuests(first, "en").get(0);
+        JsonNode secondQuest = getQuests(second, "en").get(0);
+        assertEquals(10, firstQuest.path("totalProgress").asLong());
+        assertEquals(1, firstQuest.path("milestonesGranted").asLong());
+        assertEquals(0, secondQuest.path("totalProgress").asLong());
+        assertEquals(0, secondQuest.path("milestonesGranted").asLong());
+    }
+
+    @Test
+    void requestPayloadHashMustIncludeQuestId() throws Exception {
+        AuthResponse user = user();
+        long pushUpsId = questId(user);
+        UUID requestId = UUID.randomUUID();
+        add(user, pushUpsId, 1);
+
+        long squatsId = jdbc.queryForObject("""
+                INSERT INTO quests (
+                    owner_id, type, title, description, targets,
+                    exp_reward, stat_xp_rewards, reset_interval
+                ) VALUES (
+                    NULL, 'REPEATABLE', 'Squats', 'Log your squats',
+                    '{"squats":20}'::json, 5, '{"STRENGTH":1}'::json, 'NONE'
+                )
+                RETURNING id
+                """, Long.class);
+        try {
+            mvc.perform(post("/api/quests/repeatable/{questId}/progress", squatsId)
+                            .header("Authorization", bearer(user))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(json(Map.of("amount", 1, "requestId", requestId.toString()))))
+                    .andExpect(status().isConflict());
+            assertEquals(0, jdbc.queryForObject("""
+                    SELECT count(*) FROM player_repeatable_quest_progress
+                    WHERE player_id = ? AND quest_id = ?
+                    """, Integer.class, user.getUserId(), squatsId));
+        } finally {
+            jdbc.update("DELETE FROM quests WHERE id = ?", squatsId);
+        }
+    }
+
+    @Test
+    void bigintOverflowMustNotChangeProgressOrCreateRewardOrRequest() throws Exception {
+        AuthResponse user = user();
+        long id = questId(user);
+        jdbc.update("""
+                INSERT INTO player_repeatable_quest_progress(player_id, quest_id, total_progress)
+                VALUES (?, ?, ?)
+                """, user.getUserId(), id, Long.MAX_VALUE);
+
+        mvc.perform(post("/api/quests/repeatable/{questId}/progress", id)
+                        .header("Authorization", bearer(user))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("amount", 1,
+                                "requestId", UUID.randomUUID().toString()))))
+                .andExpect(status().isConflict());
+
+        assertEquals(Long.MAX_VALUE, jdbc.queryForObject("""
+                SELECT total_progress FROM player_repeatable_quest_progress
+                WHERE player_id = ? AND quest_id = ?
+                """, Long.class, user.getUserId(), id));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT count(*) FROM reward_grants WHERE player_id = ?
+                """, Integer.class, user.getUserId()));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT count(*) FROM player_quest_progress_requests WHERE player_id = ?
+                """, Integer.class, user.getUserId()));
+    }
 }
