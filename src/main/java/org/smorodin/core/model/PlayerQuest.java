@@ -65,9 +65,8 @@ public class PlayerQuest {
     /*
      * Compatibility method.
      *
-     * Старый код использует isCompleted().
-     * Пока оставляем его, чтобы не ломать
-     * QuestService, DTO и frontend.
+     * Состояние выполнения экземпляра квеста; Personal Quest использует
+     * эту доменную модель независимо от Daily/Hidden reward ledger.
      */
     public boolean isCompleted() {
         return status == QuestStatus.COMPLETED;

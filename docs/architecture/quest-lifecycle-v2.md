@@ -1,6 +1,6 @@
 # Quest Lifecycle v2 — architecture and migration plan
 
-**State:** approved direction, persistence-only PR 1; gameplay cutover NOT enabled.
+**State:** historical design and implementation record; Quest Lifecycle v2 is active in `dev` since PRs #18–19. Legacy cleanup is tracked in PR #20; see the final section.
 **Baseline:** Backend `dev` 4fb65b3 (2026-12-02). Java 17 / Spring Boot 3.2 / PostgreSQL 16.
 **Do not touch:** release tag v0.1.0, `main`, historical Flyway V1–V4, existing EXP/Stat XP values.
 
@@ -17,7 +17,7 @@
 9. Keep idempotency responses for **90 days**; clean in bounded daily batches only after cutover. **Never delete** the permanent reward ledger in this cleanup.
 10. Combine critical lifecycle/settings/idempotency activation changes in one coordinated PR. No mixed active state with known reward abuse.
 
-## Existing code and concrete issues
+## Original legacy code and concrete issues (historical baseline)
 
 - `QuestService.updateProgress` checks `isDoubleTargetsMet(targets)` against mutable Daily progress rather than Hidden's own stored progress.
 - `DailyQuestSettingsService.updateNow` clears Daily **and Hidden** and relies on status COMPLETED to guard today's reward.
@@ -101,7 +101,7 @@ Use one outer `@Transactional` boundary. Resolve the user from JWT, lock `player
 **Release gate:** never merge an active partially migrated lifecycle that permits duplicate rewards or eases Hidden; no changes to `main` or v0.1.0 tags. PR 1 has no gameplay switch.
 
 
-## PR 2 implementation status (pending coordinated merge)
+## PR 2 implementation status (merged through PR #18; stabilized in PR #19)
 
 Branch: `feature/quest-unified-lifecycle`. HTTP Daily endpoints now use
 `UnifiedQuestService`; legacy `QuestService` and `DailyQuestSettingsService`
@@ -168,3 +168,26 @@ older than 90 days per run. It **never deletes** reward grants.
 - Confirm live timezone header, retry semantics, completed-but-claimed UI,
   hidden target privacy, and 90-day cache retention.
 - Do not merge this critical PR or change release tags without review.
+
+## PR 4 — Legacy execution path cleanup (PR #20)
+
+The cleanup is based on `dev` at `2e0a5ac` and does not change the live
+Daily/Hidden/Personal contracts, reward algorithms, or game-day rules.
+
+- `QuestService`, `DailyQuestSettingsService` and the unused
+  `PlayerDailyQuestSettingsRepository` are removed in the cleanup branch.
+  The corresponding legacy-only tests have been superseded by active HTTP
+  lifecycle, Stat XP, concurrency and rollback regression tests.
+- `UnifiedQuestService` is the only Daily/Hidden execution path.
+  Preserve `PlayerQuest`, `PlayerQuestEntity`, `PlayerQuestRepository`
+  for Personal Quests and first-period legacy import, and
+  `DailyQuestLockService` for the shared player-row lock.
+- Keep the Daily settings entity, the legacy NOW DTO mode, pending/archive
+  fields, old records and all Flyway V1–V6 migrations. Do not reactivate
+  TOMORROW or reconstruct historical rewards.
+- The replacement-test commit passed Java 17/PostgreSQL 16
+  `mvn -B clean verify` before the deletion commit (115 tests).
+  The full suite must pass again after cleanup. Merge requires owner approval.
+- The owner's Web/Tauri smoke test of the prior Lifecycle v2 is confirmed;
+  rehearsal of V5/V6 against a copy of a nonempty database is still a separate
+  release gate.

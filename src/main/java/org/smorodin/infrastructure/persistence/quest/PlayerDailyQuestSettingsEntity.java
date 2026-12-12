@@ -11,6 +11,10 @@ import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.Map;
 
+/**
+ * Retained schema mapping, including historical pending fields, for Hibernate validation.
+ * Daily settings writes and legacy pending archival are owned by UnifiedQuestService.
+ */
 @Entity
 @Table(name = "player_daily_quest_settings")
 @Getter

@@ -39,7 +39,7 @@ import java.util.UUID;
 /**
  * Sole HTTP-facing Daily/Hidden path after lifecycle cutover.
  * All writes, ledger entries, XP/EXP and replay records share one transaction.
- * The legacy QuestService remains for unit-test compatibility until cleanup PR.
+ * Legacy player_quests data is read only for conservative first-period import.
  */
 @Service
 public class UnifiedQuestService {
