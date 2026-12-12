@@ -457,29 +457,18 @@ class RepeatableQuestIntegrationTest {
         UUID requestId = UUID.randomUUID();
         postRaw(user, pushUpsId, 1, requestId);
 
-        long squatsId = jdbc.queryForObject("""
-                INSERT INTO quests (
-                    owner_id, type, title, description, targets,
-                    exp_reward, stat_xp_rewards, reset_interval
-                ) VALUES (
-                    NULL, 'REPEATABLE', 'Squats', 'Log your squats',
-                    '{"squats":20}'::json, 5, '{"STRENGTH":1}'::json, 'NONE'
-                )
-                RETURNING id
-                """, Long.class);
-        try {
-            mvc.perform(post("/api/quests/repeatable/{questId}/progress", squatsId)
-                            .header("Authorization", bearer(user))
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content(json(Map.of("amount", 1, "requestId", requestId.toString()))))
-                    .andExpect(status().isConflict());
-            assertEquals(0, jdbc.queryForObject("""
-                    SELECT count(*) FROM player_repeatable_quest_progress
-                    WHERE player_id = ? AND quest_id = ?
-                    """, Integer.class, user.getUserId(), squatsId));
-        } finally {
-            jdbc.update("DELETE FROM quests WHERE id = ?", squatsId);
-        }
+        Long dailyId = jdbc.queryForObject(
+                "SELECT id FROM quests WHERE type = 'DAILY' LIMIT 1", Long.class);
+        mvc.perform(post("/api/quests/repeatable/{questId}/progress", dailyId)
+                        .header("Authorization", bearer(user))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("amount", 1, "requestId", requestId.toString()))))
+                .andExpect(status().isConflict());
+
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT count(*) FROM player_repeatable_quest_progress
+                WHERE player_id = ? AND quest_id = ?
+                """, Integer.class, user.getUserId(), dailyId));
     }
 
     @Test
