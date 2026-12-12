@@ -38,7 +38,8 @@ public class QuestRequestCleanup {
                     WHERE (player_id, request_id) IN (
                         SELECT player_id, request_id
                         FROM player_quest_progress_requests
-                        WHERE created_at < ?
+                        WHERE period_sequence IS NOT NULL
+                          AND created_at < ?
                         ORDER BY created_at, player_id, request_id
                         LIMIT 1000
                         FOR UPDATE SKIP LOCKED

@@ -7,5 +7,6 @@ public enum QuestType {
     MAIN,
     EVENT,
     HIDDEN,
-    PERSONAL
+    PERSONAL,
+    REPEATABLE
 }
