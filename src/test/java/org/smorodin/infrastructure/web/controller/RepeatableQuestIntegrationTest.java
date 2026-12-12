@@ -140,6 +140,26 @@ class RepeatableQuestIntegrationTest {
     }
 
     @Test
+    void sevenThenThreeMustGrantOnlyWhenThresholdIsReached() throws Exception {
+        AuthResponse user = user();
+        long id = questId(user);
+        long initialExp = players.getPlayer(user.getUserId()).getExp();
+
+        JsonNode partial = add(user, id, 7);
+        assertEquals(7, partial.path("totalProgress").asLong());
+        assertEquals(0, partial.path("rewardsGranted").size());
+        assertEquals(0, getQuests(user, "en").get(0).path("milestonesGranted").asLong());
+
+        JsonNode completed = add(user, id, 3);
+        assertEquals(10, completed.path("totalProgress").asLong());
+        assertEquals(0, completed.path("progressInCurrentCycle").asLong());
+        assertEquals(10, completed.path("remainingToNextReward").asLong());
+        assertEquals(1, completed.path("rewardsGranted").size());
+        assertEquals(1, completed.path("rewardsGranted").get(0).path("milestone").asLong());
+        assertEquals(initialExp + 10, players.getPlayer(user.getUserId()).getExp());
+    }
+
+    @Test
     void shouldCarryRemainderAndGrantExactlyOneNewMilestoneAtThirtySevenPlusEight()
             throws Exception {
         AuthResponse user = user();
@@ -435,7 +455,7 @@ class RepeatableQuestIntegrationTest {
         AuthResponse user = user();
         long pushUpsId = questId(user);
         UUID requestId = UUID.randomUUID();
-        add(user, pushUpsId, 1);
+        postRaw(user, pushUpsId, 1, requestId);
 
         long squatsId = jdbc.queryForObject("""
                 INSERT INTO quests (
