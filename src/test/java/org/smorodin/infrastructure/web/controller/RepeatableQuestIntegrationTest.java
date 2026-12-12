@@ -96,7 +96,7 @@ class RepeatableQuestIntegrationTest {
                         .header("Authorization", bearer(user))
                         .header("Accept-Language", language))
                 .andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString();
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
         return mapper.readTree(body);
     }
 

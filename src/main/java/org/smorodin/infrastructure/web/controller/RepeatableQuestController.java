@@ -59,7 +59,9 @@ public class RepeatableQuestController {
                     );
                 })
                 .toList();
-        return ResponseEntity.ok(response);
+        return ResponseEntity.ok()
+                .contentType(new MediaType(MediaType.APPLICATION_JSON, StandardCharsets.UTF_8))
+                .body(response);
     }
 
     @PostMapping("/{questId}/progress")
