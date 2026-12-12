@@ -2,6 +2,7 @@ package org.smorodin.core.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.smorodin.core.model.RepeatableProgress;
 import org.smorodin.core.model.enums.QuestType;
 import org.smorodin.infrastructure.persistence.quest.QuestEntity;
 import org.smorodin.infrastructure.persistence.quest.QuestRepository;
@@ -138,16 +139,16 @@ public class RepeatableQuestService {
         }
 
         long previousProgress = lockedProgress.get(0);
-        final long totalProgress;
+        final RepeatableProgress calculated;
         try {
-            totalProgress = Math.addExact(previousProgress, (long) amount);
+            calculated = RepeatableProgress.afterAddition(
+                    previousProgress, amount, config.threshold()
+            );
         } catch (ArithmeticException overflow) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Repeatable progress limit reached");
         }
-
-        long previousMilestone = previousProgress / config.threshold();
-        long lastMilestone = totalProgress / config.threshold();
+        long totalProgress = calculated.totalProgress();
         Map<String, Integer> statXp = quest.getStatXpRewards() == null
                 ? Map.of() : Map.copyOf(quest.getStatXpRewards());
         List<RepeatableMilestoneRewardDto> grants = new ArrayList<>();
@@ -158,7 +159,8 @@ public class RepeatableQuestService {
                 WHERE player_id = ? AND quest_id = ?
                 """, totalProgress, Timestamp.from(clock.instant()), playerId, questId);
 
-        for (long milestone = previousMilestone; milestone < lastMilestone;) {
+        for (long milestone = calculated.previousMilestone();
+             milestone < calculated.lastMilestone();) {
             milestone++;
             boolean granted = ledger.grant(
                     playerId, quest, null, "MILESTONE:" + milestone, REWARD_KIND
@@ -173,12 +175,11 @@ public class RepeatableQuestService {
             ));
         }
 
-        long cycleProgress = totalProgress % config.threshold();
         RepeatableProgressResponseDto response = new RepeatableProgressResponseDto(
                 questId,
                 totalProgress,
-                cycleProgress,
-                config.threshold() - cycleProgress,
+                calculated.progressInCurrentCycle(),
+                calculated.remainingToNextReward(),
                 List.copyOf(grants)
         );
         String serialized = serialize(response);
