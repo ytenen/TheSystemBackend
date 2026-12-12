@@ -9,6 +9,14 @@ ALTER TABLE quests
         'DAILY', 'WEEKLY', 'MAIN', 'EVENT', 'HIDDEN', 'PERSONAL', 'REPEATABLE'
     ));
 
+ALTER TABLE quests
+    ADD CONSTRAINT chk_repeatable_global_owner
+    CHECK (type <> 'REPEATABLE' OR owner_id IS NULL);
+
+ALTER TABLE quests
+    ADD CONSTRAINT chk_repeatable_reset_none
+    CHECK (type <> 'REPEATABLE' OR reset_interval = 'NONE');
+
 -- Daily/Hidden requests retain a positive period sequence. REPEATABLE requests
 -- use NULL and are retained permanently by QuestRequestCleanup.
 ALTER TABLE player_quest_progress_requests

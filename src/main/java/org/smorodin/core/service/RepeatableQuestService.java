@@ -208,6 +208,7 @@ public class RepeatableQuestService {
         // Reuse domain validation for persisted system-quest configuration.
         quest.toDomain();
         if (quest.getType() != QuestType.REPEATABLE || quest.getOwnerId() != null
+                || quest.getResetInterval() != org.smorodin.core.model.enums.ResetInterval.NONE
                 || quest.getTargets() == null || quest.getTargets().size() != 1) {
             throw new IllegalStateException("Invalid Repeatable quest template");
         }

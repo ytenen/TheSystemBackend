@@ -177,6 +177,10 @@ class QuestLegacyPersonalMigrationIntegrationTest {
                         )
                         """.formatted(repeatableId));
 
+                assertThrows(java.sql.SQLException.class, () -> statement.execute("""
+                        INSERT INTO player_repeatable_quest_progress(player_id, quest_id, total_progress)
+                        VALUES (42, %d, -1)
+                        """.formatted(repeatableId)));
                 statement.execute("""
                         INSERT INTO player_repeatable_quest_progress(player_id, quest_id, total_progress)
                         VALUES (42, %d, 1)
