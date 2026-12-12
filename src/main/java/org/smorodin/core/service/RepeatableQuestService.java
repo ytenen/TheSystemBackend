@@ -83,17 +83,9 @@ public class RepeatableQuestService {
         if (requestId == null) {
             throw new IllegalArgumentException("Request ID is required");
         }
-        if (amount <= 0) {
-            throw new IllegalArgumentException("Progress amount must be positive");
-        }
-        if (amount > MAX_AMOUNT) {
-            throw new IllegalArgumentException("Amount must not exceed 1000");
-        }
-        if (questId == null || questId <= 0) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Quest not found");
-        }
-
         // All quest operations for a player share the same first lock.
+        // Resolve requestId reuse before validating the new payload so every
+        // changed payload under an existing UUID consistently returns HTTP 409.
         playerLock.lockPlayer(playerId);
 
         String hash = payloadHash(questId, amount);
@@ -110,6 +102,16 @@ public class RepeatableQuestService {
                         "Request ID was used with a different payload");
             }
             return previous.get(0).body();
+        }
+
+        if (amount <= 0) {
+            throw new IllegalArgumentException("Progress amount must be positive");
+        }
+        if (amount > MAX_AMOUNT) {
+            throw new IllegalArgumentException("Amount must not exceed 1000");
+        }
+        if (questId == null || questId <= 0) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Quest not found");
         }
 
         QuestEntity quest = quests

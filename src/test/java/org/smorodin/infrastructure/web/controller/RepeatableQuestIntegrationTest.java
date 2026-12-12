@@ -241,6 +241,11 @@ class RepeatableQuestIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json(Map.of("amount", 9, "requestId", requestId.toString()))))
                 .andExpect(status().isConflict());
+        mvc.perform(post("/api/quests/repeatable/{questId}/progress", id)
+                        .header("Authorization", bearer(user))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("amount", 1001, "requestId", requestId.toString()))))
+                .andExpect(status().isConflict());
 
         assertEquals(10, getQuests(user, "en").get(0).path("totalProgress").asLong());
         assertEquals(1, getQuests(user, "en").get(0).path("milestonesGranted").asLong());
