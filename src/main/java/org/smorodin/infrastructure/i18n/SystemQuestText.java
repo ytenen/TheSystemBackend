@@ -35,6 +35,12 @@ public class SystemQuestText {
         if (quest.getType() == QuestType.HIDDEN) {
             return "quest.system.hidden." + field;
         }
+        if (quest.getType() == QuestType.REPEATABLE
+                && quest.getTargets() != null
+                && quest.getTargets().size() == 1
+                && "pushups".equals(quest.getTargets().keySet().iterator().next())) {
+            return "quest.system.repeatable.pushups." + field;
+        }
         return null;
     }
 }

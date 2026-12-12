@@ -25,29 +25,52 @@ public class RewardLedgerService {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public boolean alreadyGranted(Long playerId, Long questId, String scope) {
+        return alreadyGranted(playerId, questId, scope, "COMPLETION");
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean alreadyGranted(Long playerId, Long questId, String scope, String rewardKind) {
         Integer total = jdbc.queryForObject("""
                 SELECT count(*) FROM reward_grants
                 WHERE player_id = ? AND quest_id = ? AND scope_key = ?
-                  AND reward_kind = 'COMPLETION'
-                """, Integer.class, playerId, questId, scope);
+                  AND reward_kind = ?
+                """, Integer.class, playerId, questId, scope, rewardKind);
         return total != null && total > 0;
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
+    public long countGranted(Long playerId, Long questId, String rewardKind) {
+        Long total = jdbc.queryForObject("""
+                SELECT count(*) FROM reward_grants
+                WHERE player_id = ? AND quest_id = ? AND reward_kind = ?
+                """, Long.class, playerId, questId, rewardKind);
+        return total == null ? 0L : total;
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
     public boolean grant(Long playerId, QuestEntity quest, Long questPeriodId, String scope) {
+        return grant(playerId, quest, questPeriodId, scope, "COMPLETION");
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean grant(Long playerId, QuestEntity quest, Long questPeriodId,
+                         String scope, String rewardKind) {
+        if (rewardKind == null || rewardKind.isBlank()) {
+            throw new IllegalArgumentException("Reward kind is required");
+        }
         Map<String, Integer> statXp = quest.getStatXpRewards() == null
                 ? Map.of() : Map.copyOf(quest.getStatXpRewards());
         int exp = quest.getExpReward();
 
-        Integer inserted = jdbc.query("""
+        Long inserted = jdbc.query("""
                 INSERT INTO reward_grants (
                     player_id, quest_id, quest_period_id, scope_key,
                     reward_kind, exp_granted, stat_xp_granted, source
-                ) VALUES (?, ?, ?, ?, 'COMPLETION', ?, CAST(? AS jsonb), 'ISSUED')
+                ) VALUES (?, ?, ?, ?, ?, ?, CAST(? AS jsonb), 'ISSUED')
                 ON CONFLICT (player_id, quest_id, scope_key, reward_kind) DO NOTHING
                 RETURNING id
-                """, rs -> rs.next() ? rs.getInt(1) : null,
-                playerId, quest.getId(), questPeriodId, scope, exp, json(statXp));
+                """, rs -> rs.next() ? rs.getLong(1) : null,
+                playerId, quest.getId(), questPeriodId, scope, rewardKind, exp, json(statXp));
         if (inserted == null) {
             return false;
         }

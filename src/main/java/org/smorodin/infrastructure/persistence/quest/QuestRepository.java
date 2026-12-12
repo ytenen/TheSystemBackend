@@ -19,6 +19,10 @@ public interface QuestRepository
             QuestType type
     );
 
+    List<QuestEntity> findByTypeAndOwnerIdIsNullOrderByIdAsc(QuestType type);
+
+    Optional<QuestEntity> findByIdAndTypeAndOwnerIdIsNull(Long id, QuestType type);
+
     Optional<QuestEntity> findByIdAndOwnerIdAndType(
             Long id,
             Long ownerId,
