@@ -61,4 +61,26 @@ class SystemQuestTextTest {
         assertEquals("Keep my own description",
                 localizer.description(personal, Locale.forLanguageTag("ru")));
     }
+
+
+    @Test
+    void shouldTranslateRepeatableTemplateWithoutModifyingIt() {
+        Quest repeatable = new Quest.Builder()
+                .type(QuestType.REPEATABLE)
+                .title("Push-ups")
+                .description("Log your push-ups")
+                .targets(Map.of("pushups", 10))
+                .expReward(10)
+                .statXpRewards(Map.of("STRENGTH", 3))
+                .resetInterval(ResetInterval.NONE)
+                .build();
+
+        assertEquals("Отжимания",
+                localizer.title(repeatable, Locale.forLanguageTag("ru")));
+        assertEquals("Записывай выполненные отжимания",
+                localizer.description(repeatable, Locale.forLanguageTag("ru")));
+        assertEquals("Push-ups", localizer.title(repeatable, Locale.ENGLISH));
+        assertEquals("Log your push-ups", localizer.description(repeatable, Locale.ENGLISH));
+        assertEquals("Push-ups", repeatable.getTitle());
+    }
 }

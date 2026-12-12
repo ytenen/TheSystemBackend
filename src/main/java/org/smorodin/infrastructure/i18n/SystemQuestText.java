@@ -35,6 +35,9 @@ public class SystemQuestText {
         if (quest.getType() == QuestType.HIDDEN) {
             return "quest.system.hidden." + field;
         }
+        if (quest.getType() == QuestType.REPEATABLE) {
+            return "quest.system.repeatable." + field;
+        }
         return null;
     }
 }
