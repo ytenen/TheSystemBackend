@@ -200,6 +200,7 @@ class QuestLegacyPersonalMigrationIntegrationTest {
                         SELECT player_id, quest_id, scope_key, source, exp_granted,
                                stat_xp_granted
                         FROM reward_grants
+                        WHERE source = 'LEGACY_CLAIMED'
                         """)) {
                     assertTrue(rs.next());
                     assertEquals(42, rs.getLong("player_id"));
