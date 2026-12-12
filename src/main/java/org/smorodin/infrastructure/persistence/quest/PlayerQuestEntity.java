@@ -62,9 +62,7 @@ public class PlayerQuestEntity {
     private LocalDate lastResetDate;
 
     /*
-     * Compatibility helper.
-     *
-     * QuestService пока вызывает pq.isCompleted().
+     * Completion status for Personal Quests and conservative legacy import.
      */
     public boolean isCompleted() {
         return status == QuestStatus.COMPLETED;
