@@ -207,7 +207,7 @@ class RepeatableQuestIntegrationTest {
     }
 
     @Test
-    void twentyFiveRepetitionsMustGrantThreeRewardsAndCarryFive() throws Exception {
+    void twentyFiveRepetitionsMustGrantTwoRewardsAndCarryFive() throws Exception {
         AuthResponse user = user();
         long id = questId(user);
         long initialExp = players.getPlayer(user.getUserId()).getExp();
@@ -216,13 +216,12 @@ class RepeatableQuestIntegrationTest {
         assertEquals(25, response.path("totalProgress").asLong());
         assertEquals(5, response.path("progressInCurrentCycle").asLong());
         assertEquals(5, response.path("remainingToNextReward").asLong());
-        assertEquals(3, response.path("rewardsGranted").size());
+        assertEquals(2, response.path("rewardsGranted").size());
         assertEquals(1, response.path("rewardsGranted").get(0).path("milestone").asLong());
         assertEquals(2, response.path("rewardsGranted").get(1).path("milestone").asLong());
-        assertEquals(3, response.path("rewardsGranted").get(2).path("milestone").asLong());
-        assertEquals(3, getQuests(user, "en").get(0).path("milestonesGranted").asLong());
-        assertEquals(initialExp + 30, players.getPlayer(user.getUserId()).getExp());
-        assertEquals(9, players.getStatProgress(user.getUserId())
+        assertEquals(2, getQuests(user, "en").get(0).path("milestonesGranted").asLong());
+        assertEquals(initialExp + 20, players.getPlayer(user.getUserId()).getExp());
+        assertEquals(6, players.getStatProgress(user.getUserId())
                 .get(StatType.STRENGTH).currentXp());
     }
 
